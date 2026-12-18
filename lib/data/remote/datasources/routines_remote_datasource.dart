@@ -6,7 +6,7 @@ import '../models/rutina_dtos.dart';
 
 /// Contrato de fuente remota para consultar y renombrar rutinas vía PostgREST + RLS nativo.
 abstract interface class RoutinesRemoteDataSource {
-  /// Consulta `"Rutinas"` (`es_borrador = false`) y cuenta sus días publicados.
+  /// Consulta `"Rutinas"` visibles (al menos 1 día con `publicado = true`) y cuenta sus días publicados.
   Future<List<RutinaDto>> fetchRoutines(String idAlumno);
 
   /// Consulta la estructura anidada de `"Rutinas"` -> `"Dias_Rutina"` -> `"Bloques_Rutina"` -> `"Rutina_Ejercicios"`.
@@ -100,7 +100,6 @@ final class SupabaseRoutinesRemoteDataSource
         final rows = await client
             .from(SupabaseConstants.tableRutinas)
             .select(_routinesSelect)
-            .eq('es_borrador', false)
             .order('fecha_creacion', ascending: false)
             .order('id_rutina', ascending: false);
         return List<Map<String, dynamic>>.from(rows);
@@ -110,7 +109,6 @@ final class SupabaseRoutinesRemoteDataSource
             .from(SupabaseConstants.tableRutinas)
             .select(_structureSelect)
             .eq('id_rutina', idRutina)
-            .eq('es_borrador', false)
             .maybeSingle();
         return row == null ? null : Map<String, dynamic>.from(row);
       }),
@@ -158,24 +156,30 @@ final class SupabaseRoutinesRemoteDataSource
     return false;
   }
 
-  /// Obtiene las rutinas publicadas (`es_borrador = false`) filtradas por RLS.
+  /// Obtiene las rutinas visibles (con al menos 1 día publicado) filtradas por RLS.
   @override
   Future<List<RutinaDto>> fetchRoutines(String idAlumno) async {
     try {
       final rows = await _fetchRoutinesQuery();
-      return rows.map((row) {
+      final result = <RutinaDto>[];
+      for (final row in rows) {
         final diasRaw = row['Dias_Rutina'];
         final totalDias = diasRaw is List
             ? diasRaw.where((d) => d is Map && d['publicado'] != false).length
             : (row['total_dias'] as num?)?.toInt() ?? 0;
 
-        return RutinaDto.fromJson(<String, dynamic>{
-          'id_rutina': row['id_rutina'],
-          'nombre_rutina': row['nombre_rutina'],
-          'fecha_creacion': row['fecha_creacion'],
-          'total_dias': totalDias,
-        });
-      }).toList(growable: false);
+        if (totalDias <= 0) continue;
+
+        result.add(
+          RutinaDto.fromJson(<String, dynamic>{
+            'id_rutina': row['id_rutina'],
+            'nombre_rutina': row['nombre_rutina'],
+            'fecha_creacion': row['fecha_creacion'],
+            'total_dias': totalDias,
+          }),
+        );
+      }
+      return List<RutinaDto>.unmodifiable(result);
     } on RoutinesFailure {
       rethrow;
     } catch (e) {
@@ -187,6 +191,8 @@ final class SupabaseRoutinesRemoteDataSource
   }
 
   /// Obtiene el árbol completo de días publicados, bloques y ejercicios de [idRutina].
+  ///
+  /// Lanza [RoutineNotFoundFailure] si la rutina no existe o no tiene días publicados.
   @override
   Future<EstructuraRutinaDto> fetchRoutineStructure(
     String idAlumno,
@@ -197,7 +203,11 @@ final class SupabaseRoutinesRemoteDataSource
       if (row == null) {
         throw const RoutineNotFoundFailure();
       }
-      return _parseNestedStructure(row);
+      final structure = _parseNestedStructure(row);
+      if (structure.dias.isEmpty) {
+        throw const RoutineNotFoundFailure();
+      }
+      return structure;
     } on RoutinesFailure {
       rethrow;
     } catch (e) {

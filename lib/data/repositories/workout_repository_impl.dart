@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../domain/entities/workout_entities.dart';
 import '../../domain/repositories/workout_repository.dart';
 import '../local/datasources/workout_local_datasource.dart';
@@ -63,7 +65,7 @@ final class WorkoutRepositoryImpl implements WorkoutRepository {
     return entries.length;
   }
 
-  /// Sincroniza secuencialmente los ítems de la Outbox; borra cada ítem solo tras recibir `id_sesion`.
+  /// Sincroniza secuencialmente los ítems de la Outbox; descarta payloads rechazados por validación permanente (`22023`) y detiene en errores transitorios.
   @override
   Future<int> flushOutbox() async {
     final entries = await _localDataSource.readOutboxEntries();
@@ -78,6 +80,13 @@ final class WorkoutRepositoryImpl implements WorkoutRepository {
           await _localDataSource.removeOutboxEntry(entry.id);
           synced++;
         }
+      } on PostgrestException catch (e) {
+        if (e.code == '22023') {
+          // Error permanente de validación de datos: se descarta para no bloquear la cola.
+          await _localDataSource.removeOutboxEntry(entry.id);
+          continue;
+        }
+        break;
       } catch (_) {
         // Detiene el barrido ante caída de red; el ítem queda intacto para el próximo reintento.
         break;

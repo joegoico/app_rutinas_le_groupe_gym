@@ -115,5 +115,65 @@ void main() {
       await localDataSource.clearAll();
       expect(cacheBox.isEmpty, isTrue);
     });
+
+    test('pruneOrphanRoutines elimina claves huérfanas del alumno sin tocar rutinas válidas ni otros alumnos', () async {
+      const otroAlumno = '11111111-1111-4111-8111-111111111111';
+      const struct262 = EstructuraRutinaDto(
+        idRutina: 262,
+        nombreRutina: 'Activa',
+        dias: [],
+      );
+      const struct242 = EstructuraRutinaDto(
+        idRutina: 242,
+        nombreRutina: 'Desmarcada',
+        dias: [],
+      );
+      const structOtro = EstructuraRutinaDto(
+        idRutina: 242,
+        nombreRutina: 'Otro alumno',
+        dias: [],
+      );
+
+      await localDataSource.writeStructure(alumnoId, struct262);
+      await localDataSource.writeLastLoads(alumnoId, 262, const []);
+      await localDataSource.writeStructure(alumnoId, struct242);
+      await localDataSource.writeLastLoads(alumnoId, 242, const []);
+      await localDataSource.writeStructure(otroAlumno, structOtro);
+      await localDataSource.writeLastLoads(otroAlumno, 242, const []);
+
+      await localDataSource.pruneOrphanRoutines(alumnoId, {262});
+
+      expect(await localDataSource.readStructure(alumnoId, 262), isNotNull);
+      expect(await localDataSource.readLastLoads(alumnoId, 262), isNotNull);
+      expect(await localDataSource.readStructure(alumnoId, 242), isNull);
+      expect(await localDataSource.readLastLoads(alumnoId, 242), isNull);
+      expect(await localDataSource.readStructure(otroAlumno, 242), isNotNull);
+      expect(await localDataSource.readLastLoads(otroAlumno, 242), isNotNull);
+    });
+
+    test('removeRoutineCache borra estructura, cargas y saca la rutina del listado cacheado', () async {
+      final stamp = DateTime.utc(2026, 12, 18, 12, 0);
+      await localDataSource.writeRoutines(alumnoId, const [
+        RutinaDto(idRutina: 262, nombreRutina: 'Activa', totalDias: 2),
+        RutinaDto(idRutina: 242, nombreRutina: 'Oculta', totalDias: 1),
+      ], now: stamp);
+      await localDataSource.writeStructure(
+        alumnoId,
+        const EstructuraRutinaDto(
+          idRutina: 242,
+          nombreRutina: 'Oculta',
+          dias: [],
+        ),
+      );
+      await localDataSource.writeLastLoads(alumnoId, 242, const []);
+
+      await localDataSource.removeRoutineCache(alumnoId, 242);
+
+      final routines = await localDataSource.readRoutines(alumnoId);
+      expect(routines!.cachedAt, stamp);
+      expect(routines.data.map((r) => r.idRutina), [262]);
+      expect(await localDataSource.readStructure(alumnoId, 242), isNull);
+      expect(await localDataSource.readLastLoads(alumnoId, 242), isNull);
+    });
   });
 }

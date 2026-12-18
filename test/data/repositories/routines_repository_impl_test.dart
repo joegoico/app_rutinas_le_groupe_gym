@@ -331,5 +331,83 @@ void main() {
       await authRepo.logout();
       expect(await localDataSource.readRoutines(alumnoId), isNull);
     });
+
+    test('getRoutines remoto purga de Hive estructura y cargas de rutinas que ya no están visibles', () async {
+      await localDataSource.writeStructure(
+        alumnoId,
+        const EstructuraRutinaDto(
+          idRutina: 999,
+          nombreRutina: 'Vieja oculta',
+          dias: [],
+        ),
+      );
+      await localDataSource.writeLastLoads(alumnoId, 999, const []);
+      await localDataSource.writeStructure(
+        alumnoId,
+        const EstructuraRutinaDto(
+          idRutina: 253,
+          nombreRutina: 'Vigente',
+          dias: [],
+        ),
+      );
+
+      remoteStub.onFetchRoutines = (_) async => const [
+        RutinaDto(idRutina: 253, nombreRutina: 'Vigente', totalDias: 1),
+      ];
+
+      await repository.getRoutines(alumnoId);
+
+      expect(await localDataSource.readStructure(alumnoId, 253), isNotNull);
+      expect(await localDataSource.readStructure(alumnoId, 999), isNull);
+      expect(await localDataSource.readLastLoads(alumnoId, 999), isNull);
+    });
+
+    test('getRoutineStructure ante RoutineNotFoundFailure limpia la rutina de Hive', () async {
+      await localDataSource.writeRoutines(alumnoId, const [
+        RutinaDto(idRutina: 253, nombreRutina: 'Despublicada', totalDias: 1),
+      ]);
+      await localDataSource.writeStructure(
+        alumnoId,
+        const EstructuraRutinaDto(
+          idRutina: 253,
+          nombreRutina: 'Despublicada',
+          dias: [],
+        ),
+      );
+      await localDataSource.writeLastLoads(alumnoId, 253, const []);
+
+      remoteStub.onFetchStructure = (_, _) async =>
+          throw const RoutineNotFoundFailure();
+
+      await expectLater(
+        repository.getRoutineStructure(alumnoId, 253),
+        throwsA(isA<RoutineNotFoundFailure>()),
+      );
+
+      expect(await localDataSource.readStructure(alumnoId, 253), isNull);
+      expect(await localDataSource.readLastLoads(alumnoId, 253), isNull);
+      expect((await localDataSource.readRoutines(alumnoId))!.data, isEmpty);
+    });
+
+    test('getRoutineStructure conserva caché offline intacta ante timeout o error de red', () async {
+      final stamp = DateTime.utc(2026, 12, 18, 10, 0);
+      await localDataSource.writeStructure(
+        alumnoId,
+        const EstructuraRutinaDto(
+          idRutina: 253,
+          nombreRutina: 'Cacheada',
+          dias: [],
+        ),
+        now: stamp,
+      );
+      remoteStub.onFetchStructure = (_, _) =>
+          Completer<EstructuraRutinaDto>().future;
+
+      final res = await repository.getRoutineStructure(alumnoId, 253);
+
+      expect(res.origin, DataOrigin.cache);
+      expect(res.cachedAt, stamp);
+      expect(res.data.nombreRutina, 'Cacheada');
+    });
   });
 }

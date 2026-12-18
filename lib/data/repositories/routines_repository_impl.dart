@@ -28,7 +28,7 @@ final class RoutinesRepositoryImpl implements RoutinesRepository {
        _remoteDataSource = remoteDataSource,
        _networkTimeout = networkTimeout;
 
-  /// Consulta las rutinas activas del socio en red; si expira o falla, usa caché local.
+  /// Consulta las rutinas visibles del socio en red y purga rutinas huérfanas de Hive; si falla, usa caché local.
   @override
   Future<CatalogResult<List<Rutina>>> getRoutines(String idAlumno) async {
     try {
@@ -36,6 +36,10 @@ final class RoutinesRepositoryImpl implements RoutinesRepository {
           .fetchRoutines(idAlumno)
           .timeout(_networkTimeout);
       await _localDataSource.writeRoutines(idAlumno, remoteDtos);
+      await _localDataSource.pruneOrphanRoutines(
+        idAlumno,
+        remoteDtos.map((r) => r.idRutina).toSet(),
+      );
       return CatalogResult<List<Rutina>>(
         data: remoteDtos.map((d) => d.toEntity()).toList(growable: false),
         origin: DataOrigin.remote,
@@ -55,7 +59,7 @@ final class RoutinesRepositoryImpl implements RoutinesRepository {
     }
   }
 
-  /// Consulta la estructura anidada de [idRutina] con fallback a caché ante fallos de red.
+  /// Consulta la estructura anidada de [idRutina]; si fue ocultada o borrada (`RoutineNotFoundFailure`), limpia su caché.
   @override
   Future<CatalogResult<RutinaEstructura>> getRoutineStructure(
     String idAlumno,
@@ -71,6 +75,7 @@ final class RoutinesRepositoryImpl implements RoutinesRepository {
         origin: DataOrigin.remote,
       );
     } on RoutineNotFoundFailure {
+      await _localDataSource.removeRoutineCache(idAlumno, idRutina);
       rethrow;
     } on RoutinesSessionExpiredFailure {
       rethrow;

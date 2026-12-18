@@ -28,6 +28,15 @@ final class _NoOpRoutinesLocalDataSource implements RoutinesLocalDataSource {
   Future<void> clearAll() async {}
 
   @override
+  Future<void> removeRoutineCache(String idAlumno, int idRutina) async {}
+
+  @override
+  Future<void> pruneOrphanRoutines(
+    String idAlumno,
+    Set<int> validRoutineIds,
+  ) async {}
+
+  @override
   Future<CachedSnapshot<List<UltimaCargaDto>>?> readLastLoads(
     String idAlumno,
     int idRutina,

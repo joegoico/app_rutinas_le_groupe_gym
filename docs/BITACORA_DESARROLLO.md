@@ -4,6 +4,38 @@ Registro incremental vivo de cambios, cobertura de requisitos (`CON` / `RF` / `R
 
 ---
 
+## [2026-12-18] Publicación por Día ("Día terminado" desmarcado por defecto) y Alineación Profesor ↔ Alumno
+
+### Cambios implementados
+- **Migración SQL aditiva (`app-alumnos`):**
+  - `supabase/migrations/20261218130000_publicacion_por_dia_y_alineacion.sql`:
+    - Backfill de `"Dias_Rutina"."publicado" = false` en borradores previos, `ALTER COLUMN "publicado" SET DEFAULT false` e índice parcial `idx_dias_rutina_rutina_publicado`.
+    - Actualización retrocompatible de `insert_rutina_completa` y `update_rutina` para persistir `publicado` por día y `observaciones` en `Rutina_Ejercicios`.
+    - Políticas RLS de alumnos actualizadas para mostrar rutinas (incluso parciales) con al menos 1 día `publicado = true`, ocultar automáticamente las que tengan 0 días publicados y mantener intacto el historial en `"Sesiones_Entrenamiento"` / `"Series_Registro"`.
+    - Endurecimiento de políticas `INSERT` de `"Ejercicios"` y `"Rel_Ejercicio_Categoria"` (`public.current_alumno_id() IS NULL`).
+- **Contratos y UI en `panel-profesor` (`/mnt/datos/le_groupe_gym`):**
+  - `lib/data/models/dia_rutina_model.dart`: campo `publicado` (`false` por defecto, `fromMap` con fallback `true` para registros legacy).
+  - `lib/data/repositories/routine_repository.dart`: `buildDiasPayload` compartiendo `publicado` y `observaciones` en `saveRoutine` y `updateRoutine`; `getRutinaCompleta` lee `publicado` y `observaciones`.
+  - `lib/presentacion/builder/routine_builder_controller.dart`, `lib/presentacion/pages/routine_work_page.dart`, `lib/presentacion/builder/widgets/routien_day_accordion.dart`: `addDay` con `publicado = false` por defecto, `toggleDiaPublicado`, preservación de `publicado` al cargar rutinas y chip interactivo **"Terminado" / "Sin terminar"** en el acordeón de día.
+  - Tests agregados/actualizados en `test/data_tests/models/dia_rutina_model_test.dart`, `test/data_tests/repositories/routine_repository_test.dart`, `test/presentacion/controllers/routine_builder_controller_test.dart` y `test/presentacion/builder/routine_workspace_test.dart`.
+- **Filtrado, caché Hive y Outbox en `app-alumnos` (`/mnt/datos/le-groupe-gym`):**
+  - `lib/data/remote/datasources/routines_remote_datasource.dart`: delegación de visibilidad al RLS por días publicados (`totalDias > 0` y `dias.isNotEmpty`), sin filtrar `es_borrador = false` en cliente.
+  - `lib/data/local/datasources/routines_local_datasource.dart`, `lib/presentation/providers/routines_provider.dart`, `lib/data/repositories/routines_repository_impl.dart`: métodos `removeRoutineCache` y `pruneOrphanRoutines` para purgar de Hive rutinas ocultadas o eliminadas tras respuesta remota o `RoutineNotFoundFailure` (conservando caché ante timeout/error de red).
+  - `lib/data/repositories/workout_repository_impl.dart`: `flushOutbox()` descarta ítems con rechazo permanente de validación (`PostgrestException` `22023`) sin bloquear la cola, manteniendo intactos los fallos de red/autorización.
+  - Tests TDD agregados en `test/data/remote/routines_remote_datasource_test.dart`, `test/data/local/routines_local_datasource_test.dart`, `test/data/repositories/routines_repository_impl_test.dart` y `test/data/repositories/workout_repository_impl_test.dart`.
+
+### Requisitos y Restricciones Cubiertos
+- **`RF-17`:** Guardado parcial y visibilidad granular por día terminado (`publicado = true`), ocultamiento automático de rutinas sin días publicados y preservación total del historial en `"Series_Registro"`.
+- **`RNF-01` / `RNF-02`:** Limpieza determinista de claves huérfanas en Hive sin comprometer disponibilidad offline ante fallos de red.
+- **`RNF-05` / `CON-01`:** Aislamiento RLS nativo sin romper firmas ni políticas legacy de profesores.
+
+### Verificación Ejecutada
+- **Supabase local:** `supabase db reset` ejecutado con éxito aplicando todas las migraciones incluida `20261218130000_publicacion_por_dia_y_alineacion.sql`.
+- **`panel-profesor` (Flutter `3.50.3` / Dart `3.14.3`):** `flutter test` (`80/80 tests passed` en `dia_rutina_model_test.dart`, `routine_repository_test.dart`, `routine_builder_controller_test.dart` y `routine_workspace_test.dart`) y `flutter analyze` sobre los archivos modificados sin errores ni warnings (solo `info` de deprecación de `package:flutter/material.dart` en Flutter 3.47+).
+- **`app-alumnos` (Flutter `3.50.3` / Dart `3.14.3`):** `flutter analyze` sin errores ni warnings (solo `info` de deprecación de `package:flutter/material.dart` en Flutter 3.47+) y `flutter test -j 1` (`91/91 tests passed`).
+
+---
+
 ## [2026-12-10] Ajustes UI, Navegación y Bloqueo de Salida en Entrenamiento
 
 ### Cambios implementados

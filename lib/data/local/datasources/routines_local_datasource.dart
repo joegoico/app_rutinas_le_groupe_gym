@@ -58,6 +58,12 @@ abstract interface class RoutinesLocalDataSource {
     required String newName,
   });
 
+  /// Elimina de caché la estructura, cargas y entrada del listado de [idRutina] para [idAlumno].
+  Future<void> removeRoutineCache(String idAlumno, int idRutina);
+
+  /// Purga claves huérfanas de estructura y cargas de [idAlumno] que no pertenezcan a [validRoutineIds].
+  Future<void> pruneOrphanRoutines(String idAlumno, Set<int> validRoutineIds);
+
   /// Borra por completo la caja de caché (invocado al cerrar sesión por privacidad).
   Future<void> clearAll();
 }
@@ -243,6 +249,57 @@ final class HiveRoutinesLocalDataSource implements RoutinesLocalDataSource {
         updatedStructure,
         now: existingStructure.cachedAt,
       );
+    }
+  }
+
+  /// Elimina estructura, cargas y referencia en el listado de [idRutina] para [idAlumno].
+  @override
+  Future<void> removeRoutineCache(String idAlumno, int idRutina) async {
+    await _box.delete(_structureKey(idAlumno, idRutina));
+    await _box.delete(_loadsKey(idAlumno, idRutina));
+
+    final existingRoutines = await readRoutines(idAlumno);
+    if (existingRoutines != null) {
+      final filtered = existingRoutines.data
+          .where((r) => r.idRutina != idRutina)
+          .toList(growable: false);
+      if (filtered.length != existingRoutines.data.length) {
+        await writeRoutines(
+          idAlumno,
+          filtered,
+          now: existingRoutines.cachedAt,
+        );
+      }
+    }
+  }
+
+  /// Purga claves huérfanas `estructura:<idAlumno>:<id>` y `cargas:<idAlumno>:<id>` ausentes en [validRoutineIds].
+  @override
+  Future<void> pruneOrphanRoutines(
+    String idAlumno,
+    Set<int> validRoutineIds,
+  ) async {
+    final structPrefix = 'estructura:$idAlumno:';
+    final loadsPrefix = 'cargas:$idAlumno:';
+    final keysToDelete = <dynamic>[];
+
+    for (final key in _box.keys) {
+      if (key is! String) continue;
+      String? suffix;
+      if (key.startsWith(structPrefix)) {
+        suffix = key.substring(structPrefix.length);
+      } else if (key.startsWith(loadsPrefix)) {
+        suffix = key.substring(loadsPrefix.length);
+      }
+      if (suffix == null) continue;
+      final idRutina = int.tryParse(suffix);
+      if (idRutina != null && !validRoutineIds.contains(idRutina)) {
+        keysToDelete.add(key);
+      }
+    }
+
+    if (keysToDelete.isNotEmpty) {
+      await _box.deleteAll(keysToDelete);
     }
   }
 

@@ -46,6 +46,60 @@ void main() {
       expect(list.first.totalDias, 2);
     });
 
+    test('fetchRoutines omite rutinas que tienen 0 días publicados', () async {
+      final remote = buildRemote(
+        fetchRoutinesQuery: () async => [
+          {
+            'id_rutina': 10,
+            'nombre_rutina': 'Sin publicar',
+            'fecha_creacion': '2026-12-18',
+            'Dias_Rutina': [
+              {'id_dia': 1, 'publicado': false},
+            ],
+          },
+          {
+            'id_rutina': 11,
+            'nombre_rutina': 'Parcial visible',
+            'fecha_creacion': '2026-12-18',
+            'Dias_Rutina': [
+              {'id_dia': 2, 'publicado': true},
+              {'id_dia': 3, 'publicado': false},
+            ],
+          },
+        ],
+      );
+
+      final list = await remote.fetchRoutines(alumnoId);
+
+      expect(list, hasLength(1));
+      expect(list.single.idRutina, 11);
+      expect(list.single.totalDias, 1);
+    });
+
+    test('fetchRoutineStructure lanza RoutineNotFoundFailure si todos los días están desmarcados', () async {
+      final remote = buildRemote(
+        fetchStructureQuery: (idRutina) async => {
+          'id_rutina': idRutina,
+          'nombre_rutina': 'Sin días publicados',
+          'Dias_Rutina': [
+            {
+              'id_dia': 1,
+              'id_rutina': idRutina,
+              'nombre_dia': 'Día 1',
+              'orden': 0,
+              'publicado': false,
+              'Bloques_Rutina': [],
+            },
+          ],
+        },
+      );
+
+      await expectLater(
+        remote.fetchRoutineStructure(alumnoId, 10),
+        throwsA(isA<RoutineNotFoundFailure>()),
+      );
+    });
+
     test('fetchRoutineStructure lanza RoutineNotFoundFailure si retorna null', () async {
       final remote = buildRemote(fetchStructureQuery: (_) async => null);
 

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:le_groupe_gym/core/constants/supabase_constants.dart';
 import 'package:le_groupe_gym/data/local/datasources/workout_local_datasource.dart';
 import 'package:le_groupe_gym/data/remote/datasources/workout_remote_datasource.dart';
@@ -15,9 +16,9 @@ void main() {
   late Box<dynamic> outboxBox;
   late HiveWorkoutLocalDataSource localDataSource;
 
-  WorkoutSession buildSession() {
+  WorkoutSession buildSession({String localId = 'workout-uuid-1'}) {
     return WorkoutSession.fromDay(
-      localId: 'workout-uuid-1',
+      localId: localId,
       idAlumno: 'alumno-1',
       idRutina: 262,
       nombreRutina: 'Ygritte',
@@ -152,6 +153,81 @@ void main() {
       final offlineList = await repo.getExerciseCatalog();
       expect(offlineList, hasLength(1));
       expect(offlineList.first.nombre, 'Press Banca');
+    });
+
+    test('flushOutbox descarta ítem con PostgrestException 22023 y sincroniza el siguiente', () async {
+      final session1 = buildSession();
+      final session2 = buildSession(localId: 'workout-uuid-2');
+
+      await localDataSource.enqueueOutbox(
+        OutboxEntry(
+          id: session1.localId,
+          payload: session1.toSyncPayload(
+            finishedAt: DateTime.utc(2026, 12, 5, 20, 30),
+          ),
+          createdAt: DateTime.utc(2026, 12, 5, 20, 30),
+        ),
+      );
+      await localDataSource.enqueueOutbox(
+        OutboxEntry(
+          id: session2.localId,
+          payload: session2.toSyncPayload(
+            finishedAt: DateTime.utc(2026, 12, 5, 21, 30),
+          ),
+          createdAt: DateTime.utc(2026, 12, 5, 21, 30),
+        ),
+      );
+
+      var attempts = 0;
+      final repo = WorkoutRepositoryImpl(
+        localDataSource: localDataSource,
+        remoteDataSource: SupabaseWorkoutRemoteDataSource.custom(
+          syncInvoker: (_) async {
+            attempts++;
+            if (attempts == 1) {
+              throw const PostgrestException(
+                message: 'Valores de serie fuera de rango',
+                code: '22023',
+              );
+            }
+            return 777;
+          },
+          catalogInvoker: () async => const [],
+        ),
+      );
+
+      final synced = await repo.flushOutbox();
+
+      expect(synced, 1);
+      expect(attempts, 2);
+      expect(await repo.getPendingOutboxCount(), 0);
+    });
+
+    test('flushOutbox conserva ítems ante PostgrestException 42501 o SocketException', () async {
+      final session = buildSession();
+      await localDataSource.enqueueOutbox(
+        OutboxEntry(
+          id: session.localId,
+          payload: session.toSyncPayload(
+            finishedAt: DateTime.utc(2026, 12, 5, 20, 30),
+          ),
+          createdAt: DateTime.utc(2026, 12, 5, 20, 30),
+        ),
+      );
+
+      final repoAuthErr = WorkoutRepositoryImpl(
+        localDataSource: localDataSource,
+        remoteDataSource: SupabaseWorkoutRemoteDataSource.custom(
+          syncInvoker: (_) async => throw const PostgrestException(
+            message: 'Alumno inactivo',
+            code: '42501',
+          ),
+          catalogInvoker: () async => const [],
+        ),
+      );
+
+      expect(await repoAuthErr.flushOutbox(), 0);
+      expect(await repoAuthErr.getPendingOutboxCount(), 1);
     });
   });
 }
